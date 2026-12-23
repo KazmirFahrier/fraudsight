@@ -21,7 +21,7 @@
 2. Rebuild features with the **point-in-time** pipeline (no leakage) on the extended window.
 3. Retrain via `python -m src.train`; log to MLflow (`python -m src.track`).
 4. Gate: new model must beat the incumbent on a **paired bootstrap** of PR-AUC on a common temporal test (CI on the difference must exclude 0).
-5. Recompute the cost-based operating threshold; update `THRESHOLD` in `src/serve.py`.
+5. Nothing to copy by hand: training recomputes the cost-based threshold on walk-forward scores and saves it with the model, and `src/serve.py` reads it from there.
 6. Shadow-deploy, compare live, then promote.
 
 ## Label delay note
