@@ -11,10 +11,15 @@ Two things the caller must know:
 - Times need a time zone and are converted to UTC before the hour is taken. The
   model's "night" is therefore night in UTC, the clock its training data is read in.
 
+If training found that flagging nobody is cheapest, no score is high enough for a
+review. Every payment is then approved, and `threshold` in the answer is null.
+
 Run:  python -m src.train --synthetic && uvicorn src.serve:app --reload
 """
 from __future__ import annotations
+import math
 import os
+from datetime import datetime, timezone
 import joblib
 import pandas as pd
 from fastapi import FastAPI
@@ -42,14 +47,24 @@ def get_artifact() -> dict:
 
 
 def get_threshold() -> float:
-    """The threshold saved with the model; override per environment with FRAUD_THRESHOLD."""
+    """The threshold saved with the model; override per environment with FRAUD_THRESHOLD.
+
+    `inf` means "flag nobody". NaN is refused, because no score is >= NaN and every
+    payment would be approved by accident.
+    """
     override = os.environ.get("FRAUD_THRESHOLD")
-    return float(override) if override else float(get_artifact()["threshold"])
+    threshold = float(override) if override else float(get_artifact()["threshold"])
+    if math.isnan(threshold) or threshold == -math.inf:
+        raise RuntimeError(f"The threshold cannot be {threshold}. Check FRAUD_THRESHOLD.")
+    return threshold
 
 
 class PastPayment(BaseModel):
-    ts: AwareDatetime
-    amount: float = Field(gt=0, allow_inf_nan=False)
+    # pandas can only store times from 1677 to 2262, and a sum of enormous amounts
+    # overflows. Refuse both here, with a clear error, and not by crashing later.
+    ts: AwareDatetime = Field(ge=datetime(1678, 1, 1, tzinfo=timezone.utc),
+                              lt=datetime(2262, 1, 1, tzinfo=timezone.utc))
+    amount: float = Field(gt=0, le=1e12, allow_inf_nan=False)
 
 
 class Payment(PastPayment):
@@ -77,4 +92,4 @@ def predict(payment: Payment):
     threshold = get_threshold()
     return {"score": score,
             "decision": "review" if score >= threshold else "approve",
-            "threshold": threshold}
+            "threshold": threshold if math.isfinite(threshold) else None}  # JSON has no inf
