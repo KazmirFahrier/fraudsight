@@ -1,14 +1,15 @@
-"""Phase 4 — unsupervised anomaly detection & dimensionality reduction.
+"""Phase 4 — anomaly (novelty) detection & dimensionality reduction.
 
-Two unsupervised fraud detectors, trained WITHOUT labels:
+Two detectors that never see a fraud in training. They are not fully unsupervised:
+labels are used once, to keep only legitimate transactions for fitting.
 1. PCA reconstruction error — fit PCA on legitimate transactions only, then flag
    transactions whose reconstruction error is high.
 2. Autoencoder reconstruction error — a small PyTorch autoencoder trained on
    legit-only; high reconstruction error => anomaly.
 
 Both are scored by PR-AUC against the (held-out) labels, so they can be compared
-to the supervised models on the same footing. Fitting on legit-only is the key
-leakage-safe move: the detector never sees fraud during training.
+to the supervised models on the same footing. Sorting by amount alone, with no model,
+is reported next to them as the baseline to beat.
 
 Run:  python -m src.anomaly        (autoencoder needs torch)
 """
@@ -21,14 +22,15 @@ from sklearn.metrics import average_precision_score
 
 from src.seed import seed_everything
 from src.data import get_data
-from src.train import engineer, temporal_split, FEATURES
+from src.train import engineer, temporal_split, feature_columns
 
 
 def _prep(train, test):
-    imp = SimpleImputer(strategy="median").fit(train[FEATURES])
-    sc = StandardScaler().fit(imp.transform(train[FEATURES]))   # TRAIN-ONLY fit
-    return (sc.transform(imp.transform(train[FEATURES])).astype("float32"),
-            sc.transform(imp.transform(test[FEATURES])).astype("float32"))
+    cols = feature_columns(train)
+    imp = SimpleImputer(strategy="median").fit(train[cols])
+    sc = StandardScaler().fit(imp.transform(train[cols]))   # TRAIN-ONLY fit
+    return (sc.transform(imp.transform(train[cols])).astype("float32"),
+            sc.transform(imp.transform(test[cols])).astype("float32"))
 
 
 def pca_detector(Xtr_legit, Xte, n_components=3):
@@ -66,7 +68,7 @@ def main():
     train, test = temporal_split(df)
     Xtr, Xte = _prep(train, test)
     ytr = train["is_fraud"].to_numpy(); yte = test["is_fraud"].to_numpy()
-    Xtr_legit = Xtr[ytr == 0]                     # train on legit only (no labels/fraud seen)
+    Xtr_legit = Xtr[ytr == 0]                     # legit only: this step uses the labels
 
     pca_err, evr = pca_detector(Xtr_legit, Xte)
     ae_err = autoencoder_detector(Xtr_legit, Xte)
@@ -74,6 +76,7 @@ def main():
         "pca_explained_variance": [round(float(v), 3) for v in evr],
         "pca_recon_pr_auc": round(float(average_precision_score(yte, pca_err)), 3),
         "autoencoder_recon_pr_auc": round(float(average_precision_score(yte, ae_err)), 3),
+        "amount_alone_pr_auc": round(float(average_precision_score(yte, test["amount"])), 3),
         "baseline_pr_auc": round(float(yte.mean()), 3),
     }
     print(out)

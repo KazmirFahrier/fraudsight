@@ -11,6 +11,8 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install (test deps only — fast CI, no torch/tf)
-        run: pip install pandas numpy scikit-learn pytest
-      - name: Run leakage + metric tests
+        run: grep -E "^(scikit-learn|pandas|numpy|duckdb|fastapi|pydantic|httpx|joblib|pytest)==" requirements.txt | xargs pip install
+      - name: Run the tests
         run: pytest -q
+      - name: Run the whole pipeline on synthetic data
+        run: python -m src.train --synthetic

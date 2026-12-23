@@ -2,7 +2,8 @@
 
 **Data source:** synthetic  
 **Train / test:** 48,000 / 12,000 transactions (temporal split — test is strictly later in time)  
-**Fraud rate:** train 0.548%, test 0.758%
+**Fraud rate:** train 0.548%, test 0.758%  
+**Features:** 6 used; columns in the data that are not used: none
 
 ## Headline metrics (held-out temporal test)
 
@@ -14,16 +15,21 @@
 
 PR-AUC is the primary metric because the positive class is tiny; accuracy would exceed 99% for a model that never predicts fraud and is therefore meaningless here. Each interval is a 1,000-sample percentile bootstrap.
 
+**Is the GBM better than logistic regression?** Paired bootstrap on the same test set: +0.035 [-0.019, +0.087]. The interval contains 0, so this is not settled.
+
 ## Operating point (cost-based threshold)
 
-Chosen on the **gbm** model with cost(missed fraud)=500, cost(false block)=5:
+Model (**gbm**) and threshold chosen on walk-forward scores inside the training period, with cost(missed fraud)=500, cost(false block)=5. The test set was not used to choose:
 
-- Threshold: **0.4214** (not the default 0.5)
-- Precision: **0.036**, Recall: **0.868**
-- Expected cost on test: **16700**
+- Threshold: **0.6538** (not the default 0.5)
+- Precision: **0.099**, Recall: **0.681**, flagged: **5.2%** of payments
+- Cost on test: **17,330**
+- For comparison, approving everything costs 45,500 and the one-line rule "flag the largest 5% of amounts" costs 17,035
 
 ## Limitations
 
-- Synthetic data (unless creditcard.csv present) — absolute numbers are illustrative; the *methodology* is what transfers.
+- Synthetic data — absolute numbers are illustrative; the *methodology* is what transfers.
+- Scores are not probabilities: training with balanced class weights inflates them. Rank and threshold with them, or calibrate first.
+- Largest input drift between train and test: `txns_prior_lifetime`, PSI 5.48 (above 0.25 counts as a major shift). `txns_prior_lifetime` only ever grows, so it drifts by construction.
 - No concept-drift handling yet; add rolling PR-AUC monitoring (Phase 9).
-- Seed-variance band not yet reported; re-run across seeds before claiming one model beats another (compute a paired bootstrap on the difference).
+- Seed variance is not reported; the intervals cover the test sample only.

@@ -19,16 +19,17 @@ from sklearn.metrics import average_precision_score
 
 from src.seed import seed_everything
 from src.data import get_data
-from src.train import engineer, temporal_split, FEATURES
+from src.train import engineer, temporal_split, feature_columns
 from src.models_torch import FraudMLP, make_loss
 from src.evaluate import bootstrap_pr_auc_ci
 
 
 def _prep(train, valid, test):
-    imp = SimpleImputer(strategy="median").fit(train[FEATURES])
-    sc = StandardScaler().fit(imp.transform(train[FEATURES]))  # TRAIN-ONLY fit
+    cols = feature_columns(train)
+    imp = SimpleImputer(strategy="median").fit(train[cols])
+    sc = StandardScaler().fit(imp.transform(train[cols]))  # TRAIN-ONLY fit
     def tx(d):
-        return sc.transform(imp.transform(d[FEATURES])).astype("float32")
+        return sc.transform(imp.transform(d[cols])).astype("float32")
     return tx(train), tx(valid), tx(test)
 
 
@@ -48,7 +49,7 @@ def main(epochs: int = 40, patience: int = 5, batch: int = 512):
 
     dl = DataLoader(TensorDataset(torch.tensor(Xtr), torch.tensor(ytr)),
                     batch_size=batch, shuffle=True, drop_last=True)  # drop_last: BatchNorm needs >1
-    model = FraudMLP(d_in=len(FEATURES))
+    model = FraudMLP(d_in=Xtr.shape[1])
     loss_fn = make_loss(ytr)
     opt = torch.optim.Adam(model.parameters(), lr=1e-3, weight_decay=1e-4)
 

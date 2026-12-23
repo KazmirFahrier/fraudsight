@@ -1,45 +1,68 @@
 """Phase 9 — model serving with FastAPI.
 
-Loads the FULL pipeline artifact (preprocessing + model together, so there is no
-train/serve skew) and exposes a /predict endpoint returning a calibrated-style
-probability plus a decision at the deployed operating threshold.
+The caller sends a raw payment and the card's earlier payments. The features are
+built here by the same `engineer` function that training uses, so the two cannot
+drift apart. The model, its feature list and its threshold are loaded from one file.
 
-Run:  uvicorn src.serve:app --reload
+Two things the caller must know:
+- `history` has to hold ALL earlier payments on the card. `txns_prior_lifetime` is
+  counted from it, so sending only the last 24 hours changes the score. In a real
+  system the history would come from a feature store, not from the caller.
+- Times need a time zone and are converted to UTC before the hour is taken. The
+  model's "night" is therefore night in UTC, the clock its training data is read in.
+
+Run:  python -m src.train --synthetic && uvicorn src.serve:app --reload
 """
 from __future__ import annotations
 import os
-from pathlib import Path
 import joblib
 import pandas as pd
 from fastapi import FastAPI
-from pydantic import BaseModel
-from src.train import ROOT, FEATURES
-
-# Deployment operating threshold, taken from the cost-based analysis in
-# reports/evaluation_report.md (~0.42). Override per environment with FRAUD_THRESHOLD.
-THRESHOLD = float(os.environ.get("FRAUD_THRESHOLD", "0.42"))
+from pydantic import AwareDatetime, BaseModel, Field
+from src.train import ROOT, FEATURES, engineer
 
 app = FastAPI(title="FraudSight")
-_model = None
+_artifact = None
 
 
-def get_model():
-    global _model
-    if _model is None:
+def get_artifact() -> dict:
+    global _artifact
+    if _artifact is None:
         path = ROOT / "models/fraudsight_pipeline.joblib"
         if not path.exists():
-            raise RuntimeError("Train first: python -m src.train")
-        _model = joblib.load(path)
-    return _model
+            raise RuntimeError("Train first: python -m src.train --synthetic")
+        loaded = joblib.load(path)
+        if not isinstance(loaded, dict):
+            raise RuntimeError("Old model file. Train again: python -m src.train --synthetic")
+        if loaded["features"] != FEATURES:
+            raise RuntimeError("This model was trained on the Kaggle file, whose columns V1 to V28 "
+                               "cannot be built from a payment. Run: python -m src.train --synthetic")
+        _artifact = loaded
+    return _artifact
 
 
-class Transaction(BaseModel):
-    amount: float
-    log_amount: float
-    hour: int
-    spend_prior: float
-    count_prior: float
-    txns_prior_lifetime: int
+def get_threshold() -> float:
+    """The threshold saved with the model; override per environment with FRAUD_THRESHOLD."""
+    override = os.environ.get("FRAUD_THRESHOLD")
+    return float(override) if override else float(get_artifact()["threshold"])
+
+
+class PastPayment(BaseModel):
+    ts: AwareDatetime
+    amount: float = Field(gt=0, allow_inf_nan=False)
+
+
+class Payment(PastPayment):
+    card_id: int
+    history: list[PastPayment] = []
+
+
+def to_features(payment: Payment) -> pd.DataFrame:
+    rows = [{"ts": p.ts, "amount": p.amount} for p in payment.history if p.ts < payment.ts]
+    rows.append({"ts": payment.ts, "amount": payment.amount})
+    df = pd.DataFrame(rows).assign(card_id=payment.card_id)
+    df["ts"] = pd.to_datetime(df["ts"], utc=True).dt.tz_localize(None)
+    return engineer(df)[FEATURES].tail(1)
 
 
 @app.get("/health")
@@ -48,9 +71,10 @@ def health():
 
 
 @app.post("/predict")
-def predict(txn: Transaction):
-    X = pd.DataFrame([[getattr(txn, f) for f in FEATURES]], columns=FEATURES)
-    proba = float(get_model().predict_proba(X)[:, 1][0])
-    return {"fraud_probability": proba,
-            "decision": "review" if proba >= THRESHOLD else "approve",
-            "threshold": THRESHOLD}
+def predict(payment: Payment):
+    """`score` ranks payments. It is not a probability: class weights inflate it."""
+    score = float(get_artifact()["model"].predict_proba(to_features(payment))[0, 1])
+    threshold = get_threshold()
+    return {"score": score,
+            "decision": "review" if score >= threshold else "approve",
+            "threshold": threshold}

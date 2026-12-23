@@ -3,10 +3,11 @@
 - Temporal validation: training must always precede validation in time.
 - Resampling (SMOTE etc.) belongs INSIDE the training fold, via imblearn's
   Pipeline, never before cross_val_score.
-- Nested CV: inner loop tunes, outer loop estimates honest performance.
+- Nested CV: inner loop tunes, outer loop estimates honest performance. Both loops
+  walk forward in time.
 """
 from __future__ import annotations
-from sklearn.model_selection import TimeSeriesSplit, StratifiedKFold, cross_val_score, GridSearchCV
+from sklearn.model_selection import TimeSeriesSplit, cross_val_score, GridSearchCV
 
 
 def temporal_cv(n_splits: int = 5) -> TimeSeriesSplit:
@@ -23,9 +24,10 @@ def leakage_safe_pipeline(estimator, sampler=None):
 
 
 def nested_cv_score(estimator, param_grid, X, y, scoring="average_precision",
-                    outer_splits: int = 5, inner_splits: int = 3, seed: int = 42):
-    """Return the UNBIASED outer-loop scores. Report these, never the inner best."""
-    outer = StratifiedKFold(outer_splits, shuffle=True, random_state=seed)
-    inner = StratifiedKFold(inner_splits, shuffle=True, random_state=seed)
-    search = GridSearchCV(estimator, param_grid, cv=inner, scoring=scoring)
-    return cross_val_score(search, X, y, cv=outer, scoring=scoring)
+                    outer_splits: int = 5, inner_splits: int = 3):
+    """Return the UNBIASED outer-loop scores. Report these, never the inner best.
+
+    Rows must be in time order.
+    """
+    search = GridSearchCV(estimator, param_grid, cv=temporal_cv(inner_splits), scoring=scoring)
+    return cross_val_score(search, X, y, cv=temporal_cv(outer_splits), scoring=scoring)

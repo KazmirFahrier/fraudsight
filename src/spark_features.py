@@ -5,8 +5,8 @@ Spark window function, and trains a Spark MLlib GBT. The teaching point: the
 leakage-safe boundary must survive the move to distributed compute.
 
   rangeBetween(-86400, -1)  == prior 24h, EXCLUDING the current row (seconds).
-  Using 0 as the upper bound would include the current row (leak); rowsBetween
-  would count ROWS instead of seconds (wrong semantics).
+  Using 0 as the upper bound would include the current row, so "prior" would no
+  longer mean prior; rowsBetween would count ROWS instead of seconds.
 
 Run:  python -m src.spark_features     (needs pyspark + Java)
 """
@@ -38,21 +38,19 @@ def main():
 
     pdf = make_synthetic(n=4000, seed=7).reset_index(drop=True)
     pdf["ts_unix"] = (pdf["ts"].astype("int64") // 10**9)
+    pdf["txn_id"] = np.arange(len(pdf))
 
     # ground truth from the tested pandas implementation
-    ref = add_point_in_time_features(pdf.rename(columns={}), window="24h")
-    ref = ref.sort_values(["card_id", "ts"]).reset_index(drop=True)
+    ref = add_point_in_time_features(pdf, window="24h").sort_values("txn_id")
 
     sdf = spark_point_in_time(spark.createDataFrame(pdf))
-    got = (sdf.select("card_id", "ts_unix", "amount", "spend_prior", "count_prior")
-           .toPandas().sort_values(["card_id", "ts_unix"]).reset_index(drop=True))
+    got = sdf.select("txn_id", "spend_prior", "count_prior").toPandas().sort_values("txn_id")
 
-    # verify Spark == pandas on the count feature (same leakage-safe boundary)
-    merged = ref.merge(got, on=["card_id"], suffixes=("_pd", "_sp"))
-    # compare aggregate agreement rather than row-align (windows match by definition)
-    agree = np.isclose(got["count_prior"].sum(), ref["count_prior"].sum())
-    print(f"Spark vs pandas total prior-count match: {agree} "
-          f"(spark={int(got['count_prior'].sum())}, pandas={int(ref['count_prior'].sum())})")
+    # verify Spark == pandas transaction by transaction, on both features
+    same = (np.isclose(got["count_prior"].to_numpy(), ref["count_prior"].to_numpy())
+            & np.isclose(got["spend_prior"].to_numpy(), ref["spend_prior"].to_numpy()))
+    agree = bool(same.all())
+    print(f"Spark vs pandas, rows with identical count and spend: {int(same.sum())} of {len(same)}")
 
     # train a Spark MLlib GBT on the Spark features
     from pyspark.ml.feature import VectorAssembler
@@ -60,19 +58,21 @@ def main():
     from pyspark.ml.evaluation import BinaryClassificationEvaluator
     # sdf already carries is_fraud from the source frame — no join needed (avoids
     # an AMBIGUOUS_REFERENCE on a duplicated label column).
-    data = (sdf.withColumn("log_amount", (sdf["amount"] + 1).cast("double"))
+    from pyspark.sql import functions as F
+    data = (sdf.withColumn("log_amount", F.log1p("amount"))
             .withColumn("hour", (sdf["ts_unix"] % 86400 / 3600).cast("int")))
     feats = ["amount", "log_amount", "hour", "spend_prior", "count_prior"]
     data = VectorAssembler(inputCols=feats, outputCol="features").transform(data).cache()
-    # (the sklearn path does the strict temporal split; randomSplit keeps the demo fast)
-    train, test = data.randomSplit([0.8, 0.2], seed=42)
+    # same temporal split as src/train.py: the first 80% of payments train, the rest test
+    cut = int(len(pdf) * 0.8)
+    train, test = data.filter(F.col("txn_id") < cut), data.filter(F.col("txn_id") >= cut)
     gbt = GBTClassifier(labelCol="is_fraud", featuresCol="features", maxIter=8, maxDepth=3)
     model = gbt.fit(train)
     ev = BinaryClassificationEvaluator(labelCol="is_fraud", metricName="areaUnderPR")
     pr = ev.evaluate(model.transform(test))
     print(f"Spark MLlib GBT test PR-AUC: {pr:.3f}")
     spark.stop()
-    return {"spark_pandas_match": bool(agree), "spark_gbt_pr_auc": float(pr)}
+    return {"spark_pandas_match": agree, "spark_gbt_pr_auc": float(pr)}
 
 
 if __name__ == "__main__":

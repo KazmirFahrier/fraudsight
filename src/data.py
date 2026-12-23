@@ -8,8 +8,11 @@ Two entry points:
   so the modeling task is non-trivial but learnable.
 """
 from __future__ import annotations
+from pathlib import Path
 import numpy as np
 import pandas as pd
+
+REAL_PATH = Path(__file__).resolve().parents[1] / "data" / "creditcard.csv"
 
 
 def make_synthetic(n: int = 60_000, n_cards: int = 3_000,
@@ -53,8 +56,12 @@ def make_synthetic(n: int = 60_000, n_cards: int = 3_000,
     return df
 
 
-def load_real(path: str = "data/creditcard.csv") -> pd.DataFrame:
-    """Load the Kaggle credit-card dataset and normalize to the FraudSight schema."""
+def load_real(path: str | Path = REAL_PATH) -> pd.DataFrame:
+    """Load the Kaggle credit-card dataset and normalize to the FraudSight schema.
+
+    The file has no card number and no clock time, so on this data the velocity
+    features count payments across all cards and `hour` is off by an unknown amount.
+    """
     df = pd.read_csv(path)
     # Kaggle: Time (sec since first txn), Amount, V1..V28, Class
     df = df.rename(columns={"Class": "is_fraud", "Amount": "amount"})
@@ -64,7 +71,7 @@ def load_real(path: str = "data/creditcard.csv") -> pd.DataFrame:
 
 
 def get_data(prefer_real: bool = True):
-    import os
-    if prefer_real and os.path.exists("data/creditcard.csv"):
+    """Kaggle data if data/creditcard.csv exists, else synthetic. Works from any folder."""
+    if prefer_real and REAL_PATH.exists():
         return load_real(), "kaggle"
     return make_synthetic(), "synthetic"

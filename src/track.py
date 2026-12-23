@@ -26,6 +26,11 @@ def run():
         mlflow.log_metric("logistic_pr_auc", results["logistic"]["pr_auc"])
         mlflow.log_param("data_source", results["meta"]["data_source"])
         mlflow.log_param("n_train", results["meta"]["n_train"])
+        mlflow.log_param("n_features", results["meta"]["n_features"])
+        op = results["operating_point"]
+        mlflow.log_param("model", op["model"])
+        for name in ("threshold", "precision", "recall", "flagged_share", "cost"):
+            mlflow.log_metric(name, op[name])
         art = ROOT / "models/fraudsight_pipeline.joblib"
         if art.exists():
             mlflow.log_artifact(str(art))
