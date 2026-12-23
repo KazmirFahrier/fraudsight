@@ -3,30 +3,32 @@
 Tunes the HistGradientBoosting fraud model against PR-AUC under TEMPORAL
 cross-validation, and contrasts Bayesian (TPE) search with random search at an
 equal trial budget. The point: TPE models the objective with a surrogate and
-spends trials where expected improvement is highest, so it typically reaches a
-better score for the same budget.
+spends trials where expected improvement is highest. Its first 10 trials are
+random, so compare budgets well above that.
 
 Run:  python -m src.tune            (requires optuna)
 """
 from __future__ import annotations
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
-from sklearn.model_selection import cross_val_score
+from sklearn.metrics import average_precision_score
 from sklearn.utils.class_weight import compute_sample_weight
 
 from src.seed import seed_everything
 from src.data import get_data
-from src.train import engineer, temporal_split, FEATURES
+from src.train import engineer, temporal_split, feature_columns
 from src.cv import temporal_cv
 
 
 def _score(params, X, y, n_splits=4):
-    model = HistGradientBoostingClassifier(random_state=42, **params)
-    sw = compute_sample_weight("balanced", y)
-    # sample_weight passed through to each fold's fit via fit_params
-    return cross_val_score(model, X, y, cv=temporal_cv(n_splits),
-                           scoring="average_precision",
-                           params={"sample_weight": sw}).mean()
+    scores = []
+    for past, later in temporal_cv(n_splits).split(X):
+        # class weights come from the fold's own past, never from later rows
+        sw = compute_sample_weight("balanced", y[past])
+        model = HistGradientBoostingClassifier(random_state=42, **params)
+        model.fit(X.iloc[past], y[past], sample_weight=sw)
+        scores.append(average_precision_score(y[later], model.predict_proba(X.iloc[later])[:, 1]))
+    return float(np.mean(scores))
 
 
 def _space(trial):
@@ -47,7 +49,7 @@ def run(n_trials: int = 30, max_rows: int | None = None):
     train, _ = temporal_split(df)
     if max_rows:                       # optional cap keeps tuning fast (temporal order preserved)
         train = train.iloc[:max_rows]
-    X, y = train[FEATURES], train["is_fraud"].to_numpy()
+    X, y = train[feature_columns(train)], train["is_fraud"].to_numpy()
 
     def objective(trial):
         return _score(_space(trial), X, y)
@@ -56,8 +58,10 @@ def run(n_trials: int = 30, max_rows: int | None = None):
                               sampler=optuna.samplers.TPESampler(seed=42))
     tpe.optimize(objective, n_trials=n_trials)
 
+    # TPE draws its first 10 trials at random, so the same seed here would give both
+    # searches identical early trials and an artificial tie.
     rnd = optuna.create_study(direction="maximize",
-                              sampler=optuna.samplers.RandomSampler(seed=42))
+                              sampler=optuna.samplers.RandomSampler(seed=1042))
     rnd.optimize(objective, n_trials=n_trials)
 
     print(f"Bayesian (TPE)  best CV PR-AUC: {tpe.best_value:.4f}")

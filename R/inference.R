@@ -1,10 +1,12 @@
 # FraudSight — statistical inference in R (Phase 7)
 # Bootstrap 95% CI for PR-AUC (average precision), a paired model-comparison
-# bootstrap, and a calibration / reliability check. Mirrors src/evaluate.py so
-# results can be cross-checked across languages.
+# bootstrap, and a calibration / reliability check. A second opinion on src/evaluate.py:
+# PRROC interpolates between points and scikit-learn does not, so the numbers are close
+# but not equal.
 #
 # Usage:
-#   Rscript R/inference.R scores.csv   # csv with columns: y, score_a, score_b
+#   python -m src.train                          # writes reports/test_scores.csv
+#   Rscript R/inference.R reports/test_scores.csv  # columns: y, score_a (gbm), score_b (logistic)
 # Requires: PRROC  (install.packages("PRROC"))
 
 suppressWarnings(suppressMessages(library(PRROC)))
@@ -50,9 +52,11 @@ paired_diff_ci <- function(y, sa, sb, R = 2000, seed = 42) {
 # Reliability: bin predicted probs, compare to observed fraud rate per bin.
 calibration_table <- function(y, s, bins = 10) {
   br <- cut(s, breaks = seq(0, 1, length.out = bins + 1), include.lowest = TRUE)
-  agg <- aggregate(list(pred = s, obs = y), by = list(bin = br), FUN = mean)
-  agg$n <- as.numeric(table(br))
-  agg
+  # tapply keeps empty bins (as NA), which happen as soon as scores are calibrated
+  data.frame(bin = levels(br),
+             pred = as.numeric(tapply(s, br, mean)),
+             obs = as.numeric(tapply(y, br, mean)),
+             n = as.numeric(table(br)))
 }
 
 if (sys.nframe() == 0) {

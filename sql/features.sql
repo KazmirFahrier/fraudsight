@@ -1,7 +1,8 @@
 -- FraudSight — point-in-time-correct feature engineering (Phase 1)
--- Runs in DuckDB or SQLite. The whole discipline is the `p.ts < t.ts` predicate:
+-- Runs in DuckDB (SQLite has no INTERVAL). The whole discipline is the `p.ts < t.ts` predicate:
 -- every aggregate for transaction t uses ONLY transactions strictly before t.
--- Using <= would leak the current row; dropping the time bound leaks the future.
+-- Using <= would count the current payment as its own history, which the live system
+-- would then have to copy exactly; dropping the time bound leaks the future.
 
 -- 1) Rolling 24h spend & count PER CARD, excluding the current transaction.
 WITH velocity AS (
