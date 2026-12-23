@@ -35,8 +35,42 @@ def bootstrap_pr_auc_ci(y_true, y_score, n_boot: int = 2000, alpha: float = 0.05
     return float(np.mean(stats)), float(lo), float(hi)
 
 
+def paired_bootstrap_diff(y_true, score_a, score_b, n_boot: int = 2000,
+                          alpha: float = 0.05, seed: int = 42):
+    """Bootstrap interval for PR-AUC(a) - PR-AUC(b), scoring both on the same resamples.
+
+    Two overlapping single-model intervals do not answer "is a better than b?".
+    This does: if the interval contains 0, the difference is not settled.
+    """
+    rng = np.random.default_rng(seed)
+    y_true = np.asarray(y_true); score_a = np.asarray(score_a); score_b = np.asarray(score_b)
+    n = len(y_true)
+    diffs = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, n, n)
+        if y_true[idx].sum() == 0:
+            continue
+        diffs.append(average_precision_score(y_true[idx], score_a[idx])
+                     - average_precision_score(y_true[idx], score_b[idx]))
+    if not diffs:
+        raise ValueError("All bootstrap resamples were degenerate (too few positives).")
+    lo, hi = np.percentile(diffs, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+    return float(np.mean(diffs)), float(lo), float(hi)
+
+
+def cost_at_threshold(y_true, y_score, threshold: float, c_fn: float, c_fp: float) -> float:
+    """Total cost of flagging every score at or above `threshold`."""
+    y_true = np.asarray(y_true).astype(int)
+    flag = np.asarray(y_score) >= threshold
+    return float(c_fn * ((~flag) & (y_true == 1)).sum() + c_fp * (flag & (y_true == 0)).sum())
+
+
 def threshold_from_cost(y_true, y_score, c_fn: float, c_fp: float):
-    """Pick the probability threshold that minimizes expected cost.
+    """Pick the score threshold that minimizes total cost on the labels it is given.
+
+    Never pass it test labels: a threshold chosen on the test set makes the cost,
+    precision and recall reported on that test set look better than they are.
+    Returns `inf` when flagging nobody is cheapest.
 
     c_fn = cost of a missed fraud (false negative);
     c_fp = cost of blocking a legit customer (false positive).
@@ -61,5 +95,8 @@ def threshold_from_cost(y_true, y_score, c_fn: float, c_fp: float):
     neg_below = np.where(prev >= 0, cum_neg[np.clip(prev, 0, None)], 0)
     fp = N - neg_below                                            # negatives at or above t
     cost = c_fn * fn + c_fp * fp
+    flag_nobody = c_fn * int((y_true == 1).sum())
     k = int(np.argmin(cost))
+    if flag_nobody < cost[k]:
+        return float("inf"), float(flag_nobody)
     return float(uniq[k]), float(cost[k])

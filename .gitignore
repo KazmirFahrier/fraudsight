@@ -13,6 +13,7 @@ models/*.pt
 models/*.keras
 models/*.joblib
 notebooks/models/
+reports/test_scores.csv
 *.log
 .DS_Store
 
