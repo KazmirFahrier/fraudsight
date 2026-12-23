@@ -4,8 +4,8 @@ Two entry points:
 - load_real(): read the Kaggle creditcard.csv if present.
 - make_synthetic(): generate a realistic, time-ordered, heavily imbalanced
   transaction stream so the whole pipeline runs WITHOUT any download. Fraud is
-  injected with signal (unusual amount + elevated prior-velocity) plus noise,
-  so the modeling task is non-trivial but learnable.
+  injected with signal (large amount, night, card with more than 5 earlier
+  payments) plus noise, so the modeling task is non-trivial but learnable.
 """
 from __future__ import annotations
 from pathlib import Path

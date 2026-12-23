@@ -88,6 +88,7 @@ python -m src.anomaly    # PCA + autoencoder reconstruction-error detectors
 ```bash
 SPARK_LOCAL_IP=127.0.0.1 python -m src.spark_features   # Spark window features == pandas, row by row; MLlib GBT
 python -m src.track                                     # MLflow: log params/metrics/artifact
+python -m src.train --synthetic                         # the API needs a model trained on the synthetic data
 uvicorn src.serve:app --reload                          # FastAPI /predict: raw payment in, score out
 pytest tests/test_monitor.py                            # PSI drift-metric tests
 ```

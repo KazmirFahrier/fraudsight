@@ -5,7 +5,7 @@
 | Signal | Metric | Cadence | Action threshold |
 |---|---|---|---|
 | Input / data drift | PSI per feature (`src/monitor.py`) | daily | PSI > 0.25 on any core feature → investigate + consider retrain |
-| Prediction drift | mean predicted fraud prob, score histogram | daily | sustained >30% shift vs 30-day baseline |
+| Prediction drift | mean score, score histogram (a score is not a probability) | daily | sustained >30% shift vs 30-day baseline |
 | Concept drift | rolling PR-AUC on labeled feedback | weekly (label delay) | PR-AUC drop > 20% vs release baseline → retrain |
 | Calibration | Brier score / reliability on feedback | weekly | Brier worsens materially → recalibrate (isotonic/Platt) |
 | Volume / health | request rate, latency, error rate | realtime | standard SRE alerts |
